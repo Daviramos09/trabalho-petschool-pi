@@ -3,11 +3,23 @@ import logging
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 from mysql.connector import Error as MySQLError
+from mysql.connector import IntegrityError
+from pydantic import BaseModel, Field
 
-from database import executar_sql
+from database import executar_insert, executar_sql
 
 
 app = FastAPI(title="API PetSchool")
+
+
+class TutorEntrada(BaseModel):
+    nome: str = Field(min_length=1, max_length=100)
+
+
+class PetEntrada(BaseModel):
+    nome: str = Field(min_length=1, max_length=100)
+    especie: str = Field(min_length=1, max_length=50)
+    tutor_id: int = Field(gt=0)
 
 
 @app.exception_handler(MySQLError)
@@ -66,4 +78,36 @@ def consultar_pet(id: int):
     return {
         "dados": pets[0],
         "didatica": {"sql": sql, "parametros": [id]},
+    }
+
+
+@app.post("/criartutor", status_code=201)
+def criar_tutor(tutor: TutorEntrada):
+    sql = "INSERT INTO tutores (nome) VALUES (%s)"
+    novo_id = executar_insert(sql, (tutor.nome,))
+
+    return {"dados": {"id": novo_id, "nome": tutor.nome}}
+
+
+@app.post("/criarpet", status_code=201)
+def criar_pet(pet: PetEntrada):
+    sql = "INSERT INTO pets (nome, especie, tutor_id) VALUES (%s, %s, %s)"
+
+    try:
+        novo_id = executar_insert(sql, (pet.nome, pet.especie, pet.tutor_id))
+    except IntegrityError as erro:
+        if erro.errno == 1452:
+            raise HTTPException(
+                status_code=404,
+                detail="Tutor não encontrado. Confira o tutor_id informado.",
+            ) from erro
+        raise
+
+    return {
+        "dados": {
+            "id": novo_id,
+            "nome": pet.nome,
+            "especie": pet.especie,
+            "tutor_id": pet.tutor_id,
+        }
     }
